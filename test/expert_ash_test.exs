@@ -1,0 +1,141 @@
+defmodule ExpertAshTest do
+  use ExUnit.Case, async: true
+
+  alias ExpertAsh.{Blog, Post}
+
+  setup_all do
+    {:ok, {ExpertAsh, [attributes: attrs]}} =
+      :beam_lib.chunks(:code.which(ExpertAsh), [:attributes])
+
+    [{:elixir_semantic_metadata_v1, doc}] = attrs[:elixir_semantic_metadata]
+    %{doc: doc}
+  end
+
+  test "all contexts and injected macros exist in the installed Ash version", %{doc: doc} do
+    assert Enum.uniq_by(doc.contexts, &Map.delete(&1, :scope)) == doc.contexts
+
+    for %{mfa: {module, name, arity}, scope: scope} <- doc.contexts do
+      assert Map.has_key?(doc.scopes, scope)
+      assert Code.ensure_loaded?(module)
+      assert macro_exported?(module, name, arity) or function_exported?(module, name, arity)
+    end
+
+    for {_, scope} <- doc.scopes do
+      assert Enum.uniq_by(scope.entries, &(&1[:mfa] || &1.name)) == scope.entries
+
+      for entry <- scope.entries do
+        assert is_binary(entry.doc)
+        if entry[:value_scope], do: assert(Map.has_key?(doc.scopes, entry.value_scope))
+
+        if entry.kind == :macro do
+          {module, name, arity} = entry.mfa
+          assert Code.ensure_loaded?(module) and macro_exported?(module, name, arity)
+        end
+      end
+    end
+  end
+
+  test "actions expose create, its nested argument and accept options", %{doc: doc} do
+    actions = scope(doc, {Ash.Resource.Dsl, :actions, 1}, :do)
+    create = {Ash.Resource.Dsl.Actions.Create, :create, 2}
+    assert Enum.any?(actions.entries, &(&1.mfa == create and &1.doc != ""))
+    block = scope(doc, create, :do)
+    assert Enum.any?(block.entries, &match?(%{mfa: {_, :argument, 3}}, &1))
+    assert Enum.any?(block.entries, &match?(%{mfa: {_, :accept, 1}}, &1))
+    options = scope(doc, create, 1)
+    assert Enum.any?(options.entries, &match?(%{name: :accept, value_scope: :accepted}, &1))
+  end
+
+  test "code interfaces resolve to real exports with default arguments", %{doc: doc} do
+    for {host, macro, id, name} <- [
+          {Post, Ash.Resource.Dsl.CodeInterface.Define, "list_posts", :list_posts},
+          {Blog, Ash.Domain.Dsl.Resources.Resource.Define, "publish", :publish}
+        ] do
+      interface = scope(doc, {macro, :define, 2}, 0)
+      [{handler, fun, 1}] = interface.data[:expert].facets.resolve
+      req = %{request(:interface) | module: inspect(host), identifier: id}
+
+      assert %{entity: %{kind: :function, module: ^host, name: ^name, arity: 2}} =
+               apply(handler, fun, [req])
+
+      assert function_exported?(host, name, 2)
+      assert ExpertAsh.resolve(%{req | identifier: "__info__"}) == nil
+    end
+  end
+
+  test "domain define action values point to the aliased resource", %{doc: doc} do
+    options = scope(doc, {Ash.Domain.Dsl.Resources.Resource.Define, :define, 2}, 1)
+    assert %{value_scope: :interface_actions} = Enum.find(options.entries, &(&1.name == :action))
+    req = %{request(:interface_actions) | module: inspect(Blog), identifier: "published"}
+    assert ExpertAsh.hover(req) =~ "Published posts."
+    assert_location(req, "read :published")
+  end
+
+  test "action completion filters by type and replaces the leading colon", %{doc: doc} do
+    read = scope(doc, {Ash.Query, :for_read, 3}, 1)
+    [{handler, fun, 1}] = read.data[:expert].facets.completion
+    req = %{request(:read) | source: "π :pu", hint: "pu", position: %{line: 1, character: 6}}
+
+    assert [%{label: ":published", range: %{start: %{character: 3}, end: %{character: 6}}}] =
+             apply(handler, fun, [req])
+
+    assert [%{label: ":submit"}] = ExpertAsh.complete(request(:create))
+
+    assert [%{label: ":revise"}] =
+             ExpertAsh.complete(%{request(:update) | call: %{args: [quote(do: %Article{})]}})
+  end
+
+  test "filter expressions use bare names and accept excludes read-only fields" do
+    req = %{
+      request(:expression)
+      | hint: "ti",
+        source: "ti",
+        position: %{line: 1, character: 3},
+        identifier: "title"
+    }
+
+    assert [%{label: "title"}] = ExpertAsh.complete(req)
+    assert ExpertAsh.hover(req) =~ "Ash.Type.String"
+    assert_location(req, "attribute :title")
+    accepted = %{request(:accepted) | module: inspect(Post), ancestors: []}
+    labels = Enum.map(ExpertAsh.complete(accepted), & &1.label)
+    assert ":title" in labels
+    refute ":token" in labels
+  end
+
+  test "unknown resources and dynamic inputs leave normal completion alone" do
+    for source <- [quote(do: Missing.Resource), quote(do: query), quote(do: String)] do
+      req = %{request(:fields) | call: %{args: [source]}, identifier: "title"}
+      assert ExpertAsh.complete(req) == []
+      assert ExpertAsh.hover(req) == nil
+      assert ExpertAsh.definition(req) == []
+    end
+  end
+
+  defp scope(doc, target, position) do
+    context =
+      Enum.find(doc.contexts, &(&1.mfa == target and (&1[:block] || &1[:argument]) == position))
+
+    Map.fetch!(doc.scopes, context.scope)
+  end
+
+  defp request(scope) do
+    %{
+      aliases: %{[:Article] => Post},
+      ancestors: [quote(do: resource(Article, do: nil))],
+      module: nil,
+      call: %{args: [quote(do: Article)]},
+      semantic: %{scope: scope},
+      source: "",
+      hint: "",
+      identifier: nil,
+      position: %{line: 1, character: 1}
+    }
+  end
+
+  defp assert_location(request, expected) do
+    assert [%{path: path, range: %{start: %{line: line}}}] = ExpertAsh.definition(request)
+    assert path == Path.expand("support/post.ex", __DIR__)
+    assert Enum.at(File.stream!(path), line - 1) =~ expected
+  end
+end
