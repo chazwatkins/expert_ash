@@ -21,10 +21,13 @@ defmodule ExpertAshTest do
     end
 
     for {_, scope} <- doc.scopes do
-      assert Enum.uniq_by(scope.entries, &(&1[:mfa] || &1.name)) == scope.entries
+      assert Enum.uniq_by(scope.entries, &Map.take(&1, [:kind, :mfa, :name, :value])) ==
+               scope.entries
 
-      for entry <- scope.entries do
-        assert is_binary(entry.doc)
+      for entry <- scope.entries, entry.kind != :literal do
+        assert is_binary(entry.doc) or
+                 match?({_, kind, _, _} when kind in [:function, :macro], entry.doc)
+
         if entry[:value_scope], do: assert(Map.has_key?(doc.scopes, entry.value_scope))
 
         if entry.kind == :macro do
@@ -33,6 +36,45 @@ defmodule ExpertAshTest do
         end
       end
     end
+  end
+
+  test "the dependency includes typed struct fields without a project compiler", %{doc: doc} do
+    typed_struct = scope(doc, {Ash.TypedStruct.Dsl, :typed_struct, 1}, :do)
+
+    assert Enum.any?(
+             typed_struct.entries,
+             &(&1.mfa == {Ash.TypedStruct.Dsl.TypedStruct.Field, :field, 3})
+           )
+
+    assert Ash.TypedStruct.Dsl in ExpertAsh.Metadata.extensions()
+  end
+
+  test "policies include imported checks and options on short and long forms", %{doc: doc} do
+    policies = scope(doc, {Ash.Policy.Authorizer, :policies, 1}, :do)
+    assert Enum.any?(policies.entries, &(&1.mfa == {Ash.Policy.Check.Builtins, :action, 1}))
+
+    for arity <- [1, 2] do
+      policy = {Ash.Policy.Authorizer.Policies.Policy, :policy, arity}
+
+      assert Enum.any?(
+               scope(doc, policy, :do).entries,
+               &match?(%{mfa: {_, :authorize_if, _}}, &1)
+             )
+
+      key = Enum.find(scope(doc, policy, arity - 1).entries, &(&1.name == :access_type))
+
+      assert Enum.map(doc.scopes[key.value_scope].entries, & &1.value) == [
+               :strict,
+               :filter,
+               :runtime
+             ]
+    end
+  end
+
+  test "Reactor patches have option contexts without a fictitious top-level macro", %{doc: doc} do
+    refute Enum.any?(doc.contexts, &(&1.mfa == {Reactor.Dsl, :reactor, 1}))
+    assert scope(doc, {Ash.Reactor.Reactor.Read, :read, 4}, :do).entries != []
+    assert scope(doc, {Ash.Notifier.PubSub, :pub_sub, 1}, :do).entries != []
   end
 
   test "actions expose create, its nested argument and accept options", %{doc: doc} do

@@ -1,9 +1,25 @@
 defmodule ExpertAsh.Metadata do
   @moduledoc false
 
-  alias Spark.Dsl.Extension
+  @extensions Enum.flat_map([:ash, :reactor], fn app ->
+                ExpertSpark.Metadata.discover(Application.app_dir(app, "ebin"))
+              end)
+
+  def extensions, do: @extensions
 
   def document do
+    doc = @extensions |> ExpertSpark.Metadata.document() |> ash_options()
+
+    interfaces =
+      for module <- [
+            Ash.Resource.Dsl.CodeInterface.Define,
+            Ash.Resource.Dsl.CodeInterface.DefineCalculation,
+            Ash.Domain.Dsl.Resources.Resource.Define,
+            Ash.Domain.Dsl.Resources.Resource.DefineCalculation
+          ],
+          {name, arity} <- module.__info__(:macros),
+          do: %{mfa: {module, name, arity}, argument: 0, scope: :interface}
+
     contexts =
       for {module, name, arities, scope} <- [
             {Ash.Query, :for_read, 2..4, :read},
@@ -20,6 +36,11 @@ defmodule ExpertAsh.Metadata do
           arity <- arities,
           do: %{mfa: {module, name, arity}, argument: 1, scope: scope}
 
+    contexts = [
+      %{mfa: {Ash.Policy.Check.Builtins, :action, 1}, argument: 0, scope: :interface_actions}
+      | contexts
+    ]
+
     facets = %{
       completion: [{ExpertAsh, :complete, 1}],
       hover: [{ExpertAsh, :hover, 1}],
@@ -27,99 +48,38 @@ defmodule ExpertAsh.Metadata do
     }
 
     scopes =
-      Map.new([:interface_actions, :accepted | Enum.map(contexts, & &1.scope)], fn name ->
+      Map.new([:accepted | Enum.map(contexts, & &1.scope)], fn name ->
         {name, %{entries: [], data: [expert: %{facets: facets}]}}
       end)
 
     interface = %{entries: [], data: [expert: %{facets: %{resolve: [{ExpertAsh, :resolve, 1}]}}]}
     scopes = Map.put(scopes, :interface, interface)
+    %{contexts: interfaces ++ contexts ++ doc.contexts, scopes: Map.merge(doc.scopes, scopes)}
+  end
 
-    for dsl <- [Ash.Resource.Dsl, Ash.Domain.Dsl],
-        section <- dsl.sections(),
-        reduce: %{contexts: contexts, scopes: scopes} do
+  # Spark knows the option type, but only Ash knows which resource supplies its names.
+  defp ash_options(doc) do
+    for {module, key, scope} <- [
+          {Ash.Resource.Dsl.CodeInterface.Define, :action, :interface_actions},
+          {Ash.Domain.Dsl.Resources.Resource.Define, :action, :interface_actions},
+          {Ash.Resource.Dsl.Actions.Create, :accept, :accepted},
+          {Ash.Resource.Dsl.Actions.Update, :accept, :accepted},
+          {Ash.Resource.Dsl.Actions.Destroy, :accept, :accepted}
+        ],
+        reduce: doc do
       doc ->
-        prefix = Extension.section_mod_name(dsl.module_prefix(), [], section)
-        block(doc, {dsl, section.name, 1}, prefix, section, section.entities)
-    end
-  end
+        context = %{mfa: {Module.concat(module, Options), key, 1}, argument: 0, scope: scope}
 
-  # Spark puts each entity and its options in separate generated modules.
-  defp block(doc, mfa, prefix, parent, children) do
-    options = Module.concat(prefix, Options)
-
-    entries =
-      if Code.ensure_loaded?(options) do
-        for {name, 1} <- options.__info__(:macros) do
-          macro_entry({options, name, 1}, parent.schema[name][:doc])
-        end
-      else
-        []
-      end
-
-    entities =
-      for child <- children do
-        module = Extension.entity_mod_name(prefix, [], [], child)
-        {child, module}
-      end
-
-    calls =
-      for {child, module} <- entities,
-          {name, arity} <- module.__info__(:macros),
-          do: macro_entry({module, name, arity}, child.describe)
-
-    doc = put_scope(doc, %{mfa: mfa, block: :do, scope: prefix}, Enum.uniq(calls ++ entries))
-
-    doc =
-      for %{mfa: {_, name, _} = target} <- entries,
-          scope = value_scope(parent.name, name),
-          scope != nil,
-          reduce: doc do
-        doc -> add_argument(doc, target, 0, scope)
-      end
-
-    Enum.reduce(entities, doc, fn {child, module}, doc ->
-      nested = Enum.flat_map(child.entities, &elem(&1, 1))
-      target = {module, child.name, length(child.args) + 1}
-      doc = block(doc, target, module, child, nested)
-
-      doc =
-        if child.name in [:define, :define_calculation] do
-          Enum.reduce(module.__info__(:macros), doc, fn {name, arity}, doc ->
-            add_argument(doc, {module, name, arity}, 0, :interface)
+        doc =
+          update_in(doc.scopes[inspect(module)].entries, fn entries ->
+            Enum.map(entries, fn
+              %{name: ^key} = entry -> Map.put(entry, :value_scope, scope)
+              entry -> entry
+            end)
           end)
-        else
-          doc
-        end
 
-      keys =
-        for {name, config} <- child.schema, name not in child.args do
-          key = %{kind: :keyword, name: name, doc: config[:doc] || ""}
-
-          if scope = value_scope(child.name, name),
-            do: Map.put(key, :value_scope, scope),
-            else: key
-        end
-
-      put_scope(doc, %{mfa: target, argument: length(child.args), scope: inspect(module)}, keys)
-    end)
-  end
-
-  defp value_scope(:define, :action), do: :interface_actions
-  defp value_scope(_, :accept), do: :accepted
-  defp value_scope(_, _), do: nil
-
-  defp add_argument(doc, mfa, index, scope) do
-    context = %{mfa: mfa, argument: index, scope: scope}
-    %{doc | contexts: [context | doc.contexts]}
-  end
-
-  defp macro_entry(mfa, doc), do: %{kind: :macro, mfa: mfa, doc: doc || ""}
-
-  defp put_scope(doc, context, entries) do
-    %{
-      doc
-      | contexts: [context | doc.contexts],
-        scopes: Map.put(doc.scopes, context.scope, %{entries: entries})
-    }
+        contexts = Enum.reject(doc.contexts, &(&1.mfa == context.mfa and &1[:argument] == 0))
+        %{doc | contexts: [context | contexts]}
+    end
   end
 end
