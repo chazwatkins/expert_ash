@@ -9,10 +9,20 @@ ExpertAsh teaches the [Expert](https://github.com/expert-lsp/expert) Elixir lang
 In a project using Ash 3.42 or later in the 3.x series, add this entry to `deps/0` in `mix.exs`:
 
 ```elixir
-{:expert_ash, github: "chazwatkins/expert_ash", only: :test, runtime: false}
+{:expert_ash, github: "chazwatkins/expert_ash", only: [:dev, :test], runtime: false}
 ```
 
-Run `mix deps.get` and `MIX_ENV=test mix compile`, then restart Expert. Expert indexes the dependency in the test environment. No changes to resources or domains are required.
+ExpertAsh discovers Spark extensions in the compiled Ash and Reactor packages, including resources, domains, typed structs, policies and Reactor steps. **For third-party and local Spark extensions**, add this entry to the list returned by `project/0` in the application that defines the resources:
+
+```elixir
+compilers: Mix.compilers() ++ if(Mix.env() in [:dev, :test], do: [:expert_ash], else: [])
+```
+
+If you already have a compiler list, append the conditional list to it. Run `mix deps.get`, then restart Expert. No changes to resources or domains are required.
+
+Expert currently builds projects in `:test`, even when you develop in `:dev`. Its engine sets `EXPERT_PARENT_NODE`. Without that signal, the compiler skips the project scan and writes no metadata, so ordinary `mix compile` and `mix test` runs leave the application build untouched by ExpertAsh.
+
+The compiler finds local `Spark.Dsl.Extension` definitions and reads the extension lists recorded by compiled DSL consumers, including non-Ash DSLs. It writes their semantic metadata to a generated BEAM in the application's build directory. This lets Expert discover extensions such as AshPostgres and AshStateMachine without ExpertAsh depending on them. An installed dependency needs a compiled consumer in the application. Recompile after changing extensions. Removing the last additional extension removes the generated metadata.
 
 ## Try it
 
@@ -27,13 +37,21 @@ With `Post` aliased to a compiled resource, `|` marks the cursor:
 | `Post \|> Ash.Query.for_read(:re\|)` | Read actions only |
 | `Ash.Changeset.for_create(Post, :su\|)` | Create actions only |
 | `Ash.Query.filter(Post, ti\|)` | Bare field names |
+| `Ash.Query.filter(Post, author.manager.na\|)` | Fields on the related manager resource |
+| `Ash.Query.sort(Post, [:ti\|])` | Sortable fields |
+| `Ash.Changeset.manage_relationship(Ash.Changeset.new(%Post{}), :au\|, input)` | Relationships |
+| `policy action(:re\|) do …` | Actions on the current resource |
+| `postgres do … custom_indexes do …` | Index macros and options from AshPostgres |
+| `state_machine do … transitions do …` | Transition macros and options from AshStateMachine |
 | `Ash.Query.select(Post, [:ti\|])` | Attribute atoms |
 | `Ash.Query.load(Post, :au\|)` | Fields, including relationships and calculations |
 
 Hover over a field or action for its description. Go to definition uses Spark's source annotation when present. On the name in `define` or `define_calculation`, ExpertAsh resolves the generated function at its full exported arity.
 
-The extension uses the last successful compilation. It cannot infer a resource from an arbitrary variable, follow nested relationship paths, or change Elixir compiler diagnostics. Static DSL metadata covers Ash's built-in resource and domain sections, not third-party extensions.
+The extension uses the last successful compilation. Spark schemas supply nested sections, entities, imported helpers, options, booleans and enumerated values. Expert merges static entries by macro, so a patch to a shared section can appear on other resources too. Package-specific semantics beyond the schema need dedicated handlers. ExpertAsh does not infer resources from arbitrary variables or change compiler diagnostics.
 
 ## Development
 
 Run `mix deps.get`, `mix format --check-formatted` and `mix test`. Tests read the persisted BEAM metadata and exercise the handlers against a compiled Ash resource and domain.
+
+`lib/expert_spark/` and `test/expert_spark/` depend only on Spark and Elixir's tooling. They handle discovery, schema traversal, positional and keyword completions, and generated metadata. Run `mix test test/expert_spark` to exercise a standalone DSL. Keep resource lookups, code interfaces and other Ash semantics in `ExpertAsh` and `ExpertAsh.Metadata`. The `:expert_ash` Mix task supplies the generated module name and the extensions already indexed by the dependency.
