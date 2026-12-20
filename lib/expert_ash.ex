@@ -2,6 +2,7 @@ defmodule ExpertAsh do
   @moduledoc "Semantic metadata and Expert handlers for Ash resources and domains."
 
   alias Ash.Resource.Info
+  alias ExpertAsh.Metadata
 
   Module.register_attribute(__MODULE__, :elixir_semantic_metadata,
     accumulate: true,
@@ -10,6 +11,7 @@ defmodule ExpertAsh do
 
   @document ExpertAsh.Metadata.document()
   @elixir_semantic_metadata {:elixir_semantic_metadata_v1, @document}
+  @elixir_semantic_metadata {:elixir_semantic_metadata_v1, ExpertAsh.Metadata.nested_loads()}
   @patches ExpertSpark.Patches.entries(@document)
 
   def complete_patch(request), do: ExpertSpark.Patches.complete(@patches, request)
@@ -56,26 +58,33 @@ defmodule ExpertAsh do
 
   def complete(%{context: :string}), do: []
 
-  def complete(%{semantic: %{scope: scope}, hint: hint, position: cursor} = request) do
+  def complete(request), do: suggestions(request, entities(request))
+
+  defp suggestions(_, []), do: []
+
+  defp suggestions(%{semantic: %{scope: scope}, hint: hint, position: cursor} = request, entities) do
     before = line_prefix(request)
     typed = if String.ends_with?(before, ":" <> hint), do: ":" <> hint, else: hint
     start = %{cursor | character: cursor.character - length(String.to_charlist(typed))}
 
-    for entity <- entities(request), String.starts_with?(Atom.to_string(entity.name), hint) do
+    for entity <- entities, String.starts_with?(Atom.to_string(entity.name), hint) do
       %{
-        label:
-          if(scope == :expression, do: Atom.to_string(entity.name), else: inspect(entity.name)),
+        label: label(entity.name, scope),
         kind: if(action?(scope), do: :function, else: :field),
-        detail: detail(entity, scope),
+        detail: detail(entity, request),
         documentation: Map.get(entity, :description) || "",
         range: %{start: start, end: cursor}
       }
     end
   end
 
+  defp label(name, :expression), do: Atom.to_string(name)
+  defp label(name, :inputs), do: Macro.inspect_atom(:key, name) <> " "
+  defp label(name, _), do: inspect(name)
+
   def hover(request) do
     if entity = find(request) do
-      title = "`#{inspect(entity.name)}` · #{detail(entity, request.semantic.scope)}"
+      title = "`#{inspect(entity.name)}` · #{detail(entity, request)}"
       Enum.join([title, Map.get(entity, :description)] |> Enum.reject(&is_nil/1), "\n\n")
     end
   end
@@ -126,7 +135,7 @@ defmodule ExpertAsh do
   defp entities(%{semantic: %{scope: scope}} = request) do
     module = resource(request)
 
-    if Info.resource?(module) do
+    if module && Info.resource?(module) do
       case scope do
         kind when kind in [:accepted, :writable] ->
           Enum.filter(Info.attributes(module), & &1.writable?)
@@ -137,8 +146,17 @@ defmodule ExpertAsh do
         :relationships ->
           Info.relationships(module)
 
-        :calculations ->
+        kind when kind in [:calculations, :interface_calculations] ->
           Info.calculations(module)
+
+        :inputs ->
+          inputs(module, request)
+
+        :interface_args ->
+          interface_args(module, request)
+
+        :arguments ->
+          arguments(module, hd(request.call.args), request)
 
         :aggregates ->
           Info.aggregates(module)
@@ -152,7 +170,7 @@ defmodule ExpertAsh do
         kind when kind in [:actions, :interface_actions] ->
           Info.actions(module)
 
-        :fields ->
+        kind when kind in [:fields, :nested_load] ->
           Info.fields(module)
 
         :expression ->
@@ -165,6 +183,69 @@ defmodule ExpertAsh do
       []
     end
   end
+
+  defp inputs(module, %{call: %{args: [_, action, params]}, semantic: %{target: {mod, fun, _}}}) do
+    with entries when is_list(entries) <- input_keys(literal(params)),
+         %{} = action <- action_for(module, mod, fun, action) do
+      used = for {key, _} <- entries, do: literal(key)
+      Enum.reject(public_inputs(module, action), &(&1.name in used))
+    else
+      _ -> []
+    end
+  end
+
+  defp interface_args(module, request) do
+    with {:define, _, [name | _]} <- Enum.find(request.ancestors, &match?({:define, _, _}, &1)),
+         {definitions, _} = interfaces(existing_module([request.module]), request),
+         %{action: action} <- Enum.find(definitions, &(&1.name == literal(name))) do
+      public_inputs(module, Info.action(module, action))
+    else
+      _ -> []
+    end
+  end
+
+  defp public_inputs(module, action) do
+    accepted = Map.get(action, :accept) || []
+    attributes = Enum.filter(Info.attributes(module), &(&1.name in accepted))
+    Enum.uniq_by(Enum.filter(action.arguments, & &1.public?) ++ attributes, & &1.name)
+  end
+
+  defp input_keys({:__cursor__, _, _}), do: []
+  defp input_keys({:%{}, _, entries}), do: input_keys(entries)
+
+  defp input_keys(entries) when is_list(entries) do
+    if match?({:__cursor__, _, _}, List.last(entries)), do: entries
+  end
+
+  defp input_keys(_), do: nil
+
+  defp arguments(module, {:|>, _, [source, {form, meta, args}]}, request) when is_list(args),
+    do: arguments(module, {form, meta, [source | args]}, request)
+
+  defp arguments(module, {{:., _, [owner, fun]}, _, [_, name | _]}, request) do
+    case action_for(module, source_module(owner, request), fun, name) do
+      nil -> []
+      action -> action.arguments
+    end
+  end
+
+  defp arguments(_, _, _), do: []
+
+  defp action_for(module, owner, fun, name) do
+    with type when not is_nil(type) <- Metadata.constructor(owner, fun),
+         name when is_atom(name) <- literal(name),
+         %{type: actual} = action <- Info.action(module, name),
+         true <-
+           actual == type or
+             (type == :changeset_actions and actual in [:create, :update, :destroy]) do
+      action
+    else
+      _ -> nil
+    end
+  end
+
+  defp literal({:__block__, _, [value]}), do: value
+  defp literal(value), do: value
 
   defp action?(scope),
     do:
@@ -179,7 +260,21 @@ defmodule ExpertAsh do
         :changeset_actions
       ]
 
-  defp detail(entity, scope) do
+  defp detail(%Ash.Resource.Aggregate{} = aggregate, request) do
+    title = "Ash #{aggregate.kind} aggregate"
+
+    case Info.aggregate_type(resource(request), aggregate) do
+      {:ok, type} -> title <> " · " <> inspect(type)
+      _ -> title
+    end
+  end
+
+  defp detail(%Ash.Resource.Calculation{type: type}, _), do: "Ash calculation · #{inspect(type)}"
+
+  defp detail(%Ash.Resource.Actions.Argument{type: type}, _),
+    do: "Ash argument · #{inspect(type)}"
+
+  defp detail(entity, %{semantic: %{scope: scope}}) do
     cond do
       action?(scope) -> "Ash #{entity.type} action"
       Map.has_key?(entity, :destination) -> "#{entity.type} → #{inspect(entity.destination)}"
@@ -188,15 +283,29 @@ defmodule ExpertAsh do
   end
 
   defp resource(%{semantic: %{scope: scope}} = request)
-       when scope in [:accepted, :interface_actions, :interface] do
+       when scope in [
+              :accepted,
+              :interface_actions,
+              :interface_calculations,
+              :interface_args,
+              :interface
+            ] do
     case Enum.find(request.ancestors, &match?({:resource, _, [_, _]}, &1)) do
       {:resource, _, [source, _]} -> source_module(source, request)
       nil -> existing_module([request.module])
     end
   end
 
+  defp resource(%{semantic: %{scope: :nested_load}} = request) do
+    nested_load(request.ancestors, [], request)
+  end
+
   defp resource(%{call: %{args: [source | _]}, semantic: %{scope: :expression}} = request) do
-    module = source_module(source, request)
+    module =
+      case request.semantic[:target] do
+        {Ash.Expr, :expr, 1} -> existing_module([request.module])
+        _ -> source_module(source, request)
+      end
 
     if Info.resource?(module) do
       case Code.Fragment.cursor_context(line_prefix(request)) do
@@ -208,6 +317,40 @@ defmodule ExpertAsh do
 
   defp resource(%{call: %{args: [source | _]}} = request), do: source_module(source, request)
   defp resource(_), do: nil
+
+  defp nested_load([{:__cursor__, _, _} | rest], path, req), do: nested_load(rest, path, req)
+  defp nested_load([{:__block__, _, _} | rest], path, req), do: nested_load(rest, path, req)
+  defp nested_load([list | rest], path, req) when is_list(list), do: nested_load(rest, path, req)
+
+  defp nested_load([{key, _} | rest], path, req) do
+    if is_atom(literal(key)), do: nested_load(rest, [literal(key) | path], req)
+  end
+
+  defp nested_load([{{:., _, [owner, name]}, _, args} = call | rest], [_ | _] = path, req)
+       when name in [:load, :load!] do
+    args =
+      case rest do
+        [{:|>, _, [left, ^call]} | _] -> [left | args]
+        _ -> args
+      end
+
+    with [source, _] <- args,
+         {mod, fun}
+         when {mod, fun} in [
+                {Ash, :load},
+                {Ash, :load!},
+                {Ash.Query, :load},
+                {Ash.Changeset, :load}
+              ] <- {source_module(owner, req), name},
+         module = source_module(source, req),
+         true <- Info.resource?(module) do
+      Info.related(module, path)
+    else
+      _ -> nil
+    end
+  end
+
+  defp nested_load(_, _, _), do: nil
 
   defp related(module, {:var, name}), do: Info.related(module, to_string(name))
 
@@ -225,15 +368,11 @@ defmodule ExpertAsh do
   defp source_module({:|>, _, [source, _]}, request), do: source_module(source, request)
 
   defp source_module({{:., _, [owner, name]}, _, [source | _]}, request) do
-    case source_module(owner, request) do
-      Ash.Query when name in [:new, :for_read] ->
-        source_module(source, request)
+    module = source_module(owner, request)
 
-      Ash.Changeset when name in [:new, :for_create, :for_update, :for_destroy, :for_action] ->
-        source_module(source, request)
-
-      _ ->
-        nil
+    if Metadata.constructor(module, name) ||
+         (module in [Ash.Query, Ash.Changeset] and name == :new) do
+      source_module(source, request)
     end
   end
 

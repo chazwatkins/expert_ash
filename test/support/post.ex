@@ -1,5 +1,5 @@
 defmodule ExpertAsh.Author do
-  use Ash.Resource, domain: ExpertAsh.Blog
+  use Ash.Resource, domain: ExpertAsh.Blog, data_layer: Ash.DataLayer.Ets
 
   attributes do
     uuid_primary_key(:id)
@@ -9,10 +9,14 @@ defmodule ExpertAsh.Author do
   relationships do
     belongs_to(:manager, __MODULE__)
   end
+
+  actions do
+    defaults([:read])
+  end
 end
 
 defmodule ExpertAsh.Post do
-  use Ash.Resource, domain: ExpertAsh.Blog
+  use Ash.Resource, domain: ExpertAsh.Blog, data_layer: Ash.DataLayer.Ets
 
   attributes do
     uuid_primary_key(:id)
@@ -32,13 +36,20 @@ defmodule ExpertAsh.Post do
     calculate(:headline, :string, expr(title))
   end
 
+  aggregates do
+    count(:author_count, :author, description: "Number of authors.")
+  end
+
   actions do
     read :published do
       description("Published posts.")
+      argument(:topic, :string, description: "Topic to match.")
+      argument(:internal, :boolean, public?: false)
     end
 
     create :submit do
       accept([:title])
+      argument(:notify, :boolean)
     end
 
     update :revise do
@@ -48,6 +59,7 @@ defmodule ExpertAsh.Post do
 
   code_interface do
     define(:list_posts, action: :published)
+    define_calculation(:get_headline, calculation: :headline, args: [:_record])
   end
 end
 

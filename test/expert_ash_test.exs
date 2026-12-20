@@ -7,8 +7,10 @@ defmodule ExpertAshTest do
     {:ok, {ExpertAsh, [attributes: attrs]}} =
       :beam_lib.chunks(:code.which(ExpertAsh), [:attributes])
 
-    [{:elixir_semantic_metadata_v1, doc}] = attrs[:elixir_semantic_metadata]
-    %{doc: doc}
+    [{:elixir_semantic_metadata_v1, doc}, {:elixir_semantic_metadata_v1, loads}] =
+      attrs[:elixir_semantic_metadata]
+
+    %{doc: doc, loads: loads}
   end
 
   test "all contexts and injected macros exist in the installed Ash version", %{doc: doc} do
@@ -184,6 +186,126 @@ defmodule ExpertAshTest do
       assert expected in labels
       refute excluded in labels
     end
+  end
+
+  test "action input keys exclude private arguments, other actions and existing keys", %{doc: doc} do
+    cursor = {:__cursor__, [], []}
+
+    input = fn target, action, params ->
+      assert scope(doc, target, 2) == doc.scopes.inputs
+
+      %{
+        request(:inputs)
+        | semantic: %{scope: :inputs, target: target},
+          call: %{args: [quote(do: Article), {:__block__, [], [action]}, params]},
+          identifier: "topic"
+      }
+    end
+
+    read = {Ash.Query, :for_read, 3}
+    create = {Ash.Changeset, :for_create, 4}
+    req = input.(read, :published, {:%{}, [], [cursor]})
+
+    assert [%{label: "topic: ", detail: "Ash argument · Ash.Type.String"}] =
+             ExpertAsh.complete(req)
+
+    assert ExpertAsh.hover(req) =~ "Topic to match."
+    assert_location(req, "argument(:topic")
+    assert ExpertAsh.complete(input.(read, :submit, cursor)) == []
+    assert ExpertAsh.complete(input.(read, :unknown, cursor)) == []
+    assert ExpertAsh.complete(input.(read, :published, {:%{}, [], [topic: cursor]})) == []
+
+    assert [%{label: "notify: "}, %{label: "title: "}] =
+             ExpertAsh.complete(input.(create, :submit, cursor))
+
+    assert [%{label: "notify: "}] =
+             ExpertAsh.complete(input.(create, :submit, [{:title, 1}, cursor]))
+  end
+
+  test "argument access follows explicit constructors and pipelines" do
+    for source <- [
+          quote(do: Ash.Query.for_read(Article, :published)),
+          quote(do: Article |> Ash.Query.for_read(:published))
+        ] do
+      req = %{request(:arguments) | call: %{args: [source]}, hint: "to", identifier: "topic"}
+      assert [%{label: ":topic"}] = ExpertAsh.complete(req)
+      assert_location(req, "argument(:topic")
+    end
+
+    req = %{
+      request(:arguments)
+      | call: %{args: [quote(do: Article |> Other.for_read(:published))]}
+    }
+
+    assert ExpertAsh.complete(req) == []
+  end
+
+  test "nested loads follow only Ash relationship paths", %{loads: loads} do
+    assert %{language_id: "elixir", scope: :nested_load} in loads.contexts
+    [{handler, fun, 1}] = loads.scopes.nested_load.data[:expert].facets.completion
+
+    req = fn ast ->
+      path = Macro.path(ast, &match?({:__cursor__, _, _}, &1))
+      %{request(:nested_load) | ancestors: path, hint: "fu", identifier: "full_name"}
+    end
+
+    load = req.(quote(do: Article |> Ash.Query.load(author: [manager: [__cursor__()]])))
+    assert [%{label: ":full_name"}] = apply(handler, fun, [load])
+    assert ExpertAsh.hover(load) =~ "Author's name."
+    assert_location(load, "attribute(:full_name")
+
+    for ast <- [
+          quote(do: Other.load(Article, author: __cursor__())),
+          quote(do: Ash.Query.load(Article, unknown: __cursor__())),
+          quote(do: Ash.load!(%Article{}, :title, author: __cursor__()))
+        ] do
+      assert ExpertAsh.complete(req.(ast)) == []
+    end
+  end
+
+  test "calculation and action interfaces navigate to compiled declarations", %{doc: doc} do
+    args = %{
+      request(:interface_args)
+      | module: inspect(Blog),
+        identifier: "notify",
+        ancestors: [quote(do: define(:publish, args: [])) | request(:interface_args).ancestors]
+    }
+
+    assert_location(args, "argument(:notify")
+    options = Ash.Resource.Dsl.CodeInterface.DefineCalculation.Options
+    assert scope(doc, {options, :calculation, 1}, 0) == doc.scopes.interface_calculations
+    req = %{request(:interface_calculations) | identifier: "headline"}
+    assert ExpertAsh.hover(req) =~ "Ash calculation · Ash.Type.String"
+    assert_location(req, "calculate(:headline")
+
+    assert %{entity: %{module: Post, name: :get_headline, arity: 2}} =
+             ExpertAsh.resolve(%{
+               request(:interface)
+               | module: inspect(Post),
+                 identifier: "get_headline"
+             })
+  end
+
+  test "resource expressions expose typed aggregates and calculations", %{doc: doc} do
+    target = {Ash.Expr, :expr, 1}
+    assert scope(doc, target, 0) == doc.scopes.expression
+
+    req = %{
+      request(:expression)
+      | semantic: %{scope: :expression, target: target},
+        module: inspect(Post),
+        call: %{args: [quote(do: value)]},
+        hint: "author_c",
+        identifier: "author_count"
+    }
+
+    assert [%{label: "author_count", detail: "Ash count aggregate · Ash.Type.Integer"}] =
+             ExpertAsh.complete(req)
+
+    assert ExpertAsh.hover(req) =~ "Number of authors."
+    assert_location(req, "count(:author_count")
+    assert_location(%{req | identifier: "headline"}, "calculate(:headline")
+    assert ExpertAsh.complete(%{req | module: inspect(Blog)}) == []
   end
 
   test "unknown resources and dynamic inputs leave normal completion alone" do

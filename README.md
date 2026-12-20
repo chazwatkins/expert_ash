@@ -36,6 +36,12 @@ With `Post` aliased to a compiled resource, `|` marks the cursor:
 | `define :recent_posts, action: :re\|` | Actions on the resource, including inside a domain's `resource` block |
 | `Post \|> Ash.Query.for_read(:re\|)` | Read actions only |
 | `Ash.Changeset.for_create(Post, :su\|)` | Create actions only |
+| `Ash.Changeset.for_create(Post, :submit, %{ti\|})` | Public arguments and accepted attributes, excluding keys already supplied |
+| `Post \|> Ash.Query.for_read(:published) \|> Ash.Query.get_argument(:to\|)` | Arguments of the selected action |
+| `define :list_posts, action: :published, args: [:to\|]` | Inputs of the compiled code interface's action |
+| `define_calculation :get_headline, calculation: :he\|` | Calculations on the resource |
+| `Ash.calculate!(Post, :he\|)` | Calculations only |
+| `expr(author.na\|)` | Related fields inside a compiled resource |
 | `Ash.Query.filter(Post, ti\|)` | Bare field names |
 | `Ash.Query.filter(Post, author.manager.na\|)` | Fields on the related manager resource |
 | `Ash.Query.sort(Post, [:ti\|])` | Sortable fields |
@@ -45,8 +51,11 @@ With `Post` aliased to a compiled resource, `|` marks the cursor:
 | `state_machine do … transitions do …` | Transition macros and options from AshStateMachine |
 | `Ash.Query.select(Post, [:ti\|])` | Attribute atoms |
 | `Ash.Query.load(Post, :au\|)` | Fields, including relationships and calculations |
+| `Ash.Query.load(Post, author: [manager: [:na\|]])` | Fields on the manager resource |
 
-Hover over a field or action for its description. Go to definition uses Spark's source annotation when present. On the name in `define` or `define_calculation`, ExpertAsh resolves the generated function at its full exported arity.
+Hover over a field, action or argument for its description. Aggregates show their kind and inferred result type when available. Go to definition uses Spark's source annotation when present. On the name in `define` or `define_calculation`, ExpertAsh resolves the generated function at its full exported arity.
+
+Action inputs require a literal action name. Nested keyword loads work with qualified or aliased `Ash.load/2`, `Ash.load!/2`, `Ash.Query.load/2` and `Ash.Changeset.load/2` calls, including pipelines. ExpertAsh follows literal relationship keys and stops at an unknown relationship.
 
 Spark schemas supply nested sections, recursive entities, imported helpers and nested keyword options. For example, inside a Reactor `group`, Expert can suggest another `group` or a step. It offers patched steps only when the cursor imports their macros. Recompile after adding or removing an extension: Spark uses the last successful compilation to resolve imports.
 
