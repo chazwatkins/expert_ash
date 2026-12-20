@@ -6,7 +6,23 @@ ExpertAsh teaches the [Expert](https://github.com/expert-lsp/expert) Elixir lang
 
 ## Installation
 
-Use Elixir 1.17 or later in the 1.x series, Ash 3.42+ (3.x) and Spark 2.7.6+ (2.x). Add this entry to `deps/0` in `mix.exs`:
+Use Elixir 1.17 or later in the 1.x series, Ash 3.42+ (3.x) and Spark 2.7.6+ (2.x).
+
+### With Igniter
+
+In the Ash application that defines your resources, run:
+
+```sh
+GIT_DEFAULT_HASH=sha256 mix igniter.install expert_ash@github:chazwatkins/expert_ash
+```
+
+The installer adds ExpertAsh as a non-runtime dependency for `:dev` and `:test` and appends `:expert_ash` after your existing compilers in those environments. If you already added the dependency, run `mix expert_ash.install` to configure the compiler. Running it again leaves the compiler list unchanged.
+
+The Git setting applies to this command only. If your project also needs to fetch new SHA-1 Git dependencies, clone ExpertAsh first as shown below and omit `GIT_DEFAULT_HASH=sha256`.
+
+### Without Igniter
+
+Add this entry to `deps/0` in `mix.exs`:
 
 ```elixir
 {:expert_ash, github: "chazwatkins/expert_ash", only: [:dev, :test], runtime: false}
@@ -26,6 +42,10 @@ This repository uses Git SHA-256. Mix can initialize a SHA-1 checkout and fail w
 git clone https://github.com/chazwatkins/expert_ash.git deps/expert_ash
 mix deps.get
 ```
+
+### Connect your editor
+
+Neither method installs the language server or changes editor settings. In VS Code, install [Expert](https://marketplace.visualstudio.com/items?itemName=ExpertLSP.expert) and set `expert.server.releasePathOverride` to the absolute path of the `start_expert` executable built above. Other LSP clients can run `start_expert --stdio`.
 
 Restart Expert after installation. To check it, type `Ash.Query.select(Post, [:ti` with a compiled `Post` resource that has a `:title` attribute. Look for `:title`, then hover over it and jump to its declaration.
 

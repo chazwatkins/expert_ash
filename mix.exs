@@ -11,7 +11,11 @@ defmodule ExpertAsh.MixProject do
           do: ["lib", "test/support", "test/expert_spark/support"],
           else: ["lib"]
         ),
-      deps: [{:ash, "~> 3.42", runtime: false}, {:spark, "~> 2.7 and >= 2.7.6", runtime: false}]
+      deps: [
+        {:ash, "~> 3.42", runtime: false},
+        {:spark, "~> 2.7 and >= 2.7.6", runtime: false},
+        {:igniter, "~> 0.6 and >= 0.6.29", optional: true, runtime: false}
+      ]
     ]
   end
 end
