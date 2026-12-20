@@ -59,12 +59,21 @@ defmodule ExpertAsh.CompilerTest do
 
       assert Enum.map(doc.scopes[values].entries, & &1.value) == [true, false]
 
-      # Only the patch goes in the application. ExpertAsh already describes attribute/3.
-      assert Enum.map(doc.scopes[Ash.Resource.Dsl.Attributes].entries, & &1.mfa) |> Enum.sort() ==
+      # Both resources share attributes/1. Only Audited imports the custom macro.
+      scope = doc.scopes[Ash.Resource.Dsl.Attributes]
+      assert scope.entries == []
+
+      assert Enum.map(scope.data[:patches], & &1.mfa) |> Enum.sort() ==
                [
                  {CustomMacros.Attributes.CustomAttribute, :custom_attribute, 1},
                  {CustomMacros.Attributes.CustomAttribute, :custom_attribute, 2}
                ]
+
+      [{handler, fun, 1}] = scope.data[:expert].facets.completion
+      request = %{semantic: %{scope: Ash.Resource.Dsl.Attributes}, hint: "cus", imports: []}
+      assert apply(handler, fun, [request]) == []
+      imports = Enum.map(scope.data[:patches], & &1.mfa)
+      assert [%{label: "custom_attribute"}] = apply(handler, fun, [%{request | imports: imports}])
 
       File.rm!(resource)
       assert {:ok, []} = Compiler.run([])

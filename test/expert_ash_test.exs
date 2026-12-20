@@ -75,6 +75,16 @@ defmodule ExpertAshTest do
     refute Enum.any?(doc.contexts, &(&1.mfa == {Reactor.Dsl, :reactor, 1}))
     assert scope(doc, {Ash.Reactor.Reactor.Read, :read, 4}, :do).entries != []
     assert scope(doc, {Ash.Notifier.PubSub, :pub_sub, 1}, :do).entries != []
+
+    group = Reactor.Dsl.Reactor.Group
+    block = scope(doc, {group, :group, 2}, :do)
+    assert Enum.any?(block.entries, &(&1.mfa == {group, :group, 2}))
+    refute Enum.any?(block.entries, &match?({_, :input, _}, &1.mfa))
+    [{handler, fun, 1}] = block.data[:expert].facets.completion
+    req = %{semantic: %{scope: group}, hint: "rea", imports: []}
+    assert apply(handler, fun, [req]) == []
+    imports = [{Ash.Reactor.Reactor.Read, :read, 4}]
+    assert [%{label: "read"}] = apply(handler, fun, [%{req | imports: imports}])
   end
 
   test "actions expose create, its nested argument and accept options", %{doc: doc} do

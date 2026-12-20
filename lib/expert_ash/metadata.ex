@@ -8,7 +8,11 @@ defmodule ExpertAsh.Metadata do
   def extensions, do: @extensions
 
   def document do
-    doc = @extensions |> ExpertSpark.Metadata.document() |> ash_options()
+    doc =
+      @extensions
+      |> ExpertSpark.Metadata.document()
+      |> ExpertSpark.Patches.bind(@extensions, ExpertAsh)
+      |> ash_options()
 
     interfaces =
       for module <- [

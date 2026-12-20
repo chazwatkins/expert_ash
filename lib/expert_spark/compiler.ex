@@ -14,8 +14,7 @@ defmodule ExpertSpark.Compiler do
   defp generate(module, builtins) do
     path = Path.join(Mix.Project.compile_path(), "#{module}.beam")
 
-    extensions = Metadata.discover(Mix.Project.compile_path())
-    document = Metadata.document(extensions, builtins)
+    document = Metadata.project_document(Mix.Project.compile_path(), builtins, module)
     metadata = {:elixir_semantic_metadata_v1, document}
     previous = attributes(path)
 
@@ -39,7 +38,9 @@ defmodule ExpertSpark.Compiler do
     end
   end
 
-  defp write_metadata(module, path, metadata) do
+  defp write_metadata(module, path, {_, document} = metadata) do
+    patches = ExpertSpark.Patches.entries(document)
+
     body =
       quote do
         @moduledoc false
@@ -51,6 +52,10 @@ defmodule ExpertSpark.Compiler do
         )
 
         @elixir_semantic_metadata unquote(Macro.escape(metadata))
+
+        def complete_patch(request) do
+          ExpertSpark.Patches.complete(unquote(Macro.escape(patches)), request)
+        end
       end
 
     {:module, ^module, binary, _} =

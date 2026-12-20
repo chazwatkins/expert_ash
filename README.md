@@ -48,7 +48,9 @@ With `Post` aliased to a compiled resource, `|` marks the cursor:
 
 Hover over a field or action for its description. Go to definition uses Spark's source annotation when present. On the name in `define` or `define_calculation`, ExpertAsh resolves the generated function at its full exported arity.
 
-The extension uses the last successful compilation. Spark schemas supply nested sections, entities, imported helpers, options, booleans and enumerated values. Expert merges static entries by macro, so a patch to a shared section can appear on other resources too. Package-specific semantics beyond the schema need dedicated handlers. ExpertAsh does not infer resources from arbitrary variables or change compiler diagnostics.
+Spark schemas supply nested sections, recursive entities, imported helpers and nested keyword options. For example, inside a Reactor `group`, Expert can suggest another `group` or a step. It offers patched steps only when the cursor imports their macros. Recompile after adding or removing an extension: Spark uses the last successful compilation to resolve imports.
+
+Expert follows nested keyword keys to their permitted values, including booleans, literals, enumerations and ranges of up to 64 choices. It skips hidden options and does not run custom validators to guess values. Package-specific semantics beyond the schema need dedicated handlers. ExpertAsh does not infer resources from arbitrary variables or change compiler diagnostics.
 
 ## Development
 

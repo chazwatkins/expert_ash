@@ -8,7 +8,11 @@ defmodule ExpertAsh do
     persist: true
   )
 
-  @elixir_semantic_metadata {:elixir_semantic_metadata_v1, ExpertAsh.Metadata.document()}
+  @document ExpertAsh.Metadata.document()
+  @elixir_semantic_metadata {:elixir_semantic_metadata_v1, @document}
+  @patches ExpertSpark.Patches.entries(@document)
+
+  def complete_patch(request), do: ExpertSpark.Patches.complete(@patches, request)
 
   def resolve(%{identifier: id} = request) when is_binary(id) do
     host = existing_module([request.module])
