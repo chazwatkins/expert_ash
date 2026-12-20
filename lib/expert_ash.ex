@@ -53,8 +53,7 @@ defmodule ExpertAsh do
   def complete(%{context: :string}), do: []
 
   def complete(%{semantic: %{scope: scope}, hint: hint, position: cursor} = request) do
-    prefix = request.source |> String.split("\n") |> Enum.at(cursor.line - 1, "")
-    before = prefix |> String.to_charlist() |> Enum.take(cursor.character - 1) |> List.to_string()
+    before = line_prefix(request)
     typed = if String.ends_with?(before, ":" <> hint), do: ":" <> hint, else: hint
     start = %{cursor | character: cursor.character - length(String.to_charlist(typed))}
 
@@ -111,16 +110,52 @@ defmodule ExpertAsh do
 
   defp find(_), do: nil
 
+  defp line_prefix(%{source: source, position: cursor}) do
+    source
+    |> String.split("\n")
+    |> Enum.at(cursor.line - 1, "")
+    |> String.to_charlist()
+    |> Enum.take(cursor.character - 1)
+    |> List.to_string()
+  end
+
   defp entities(%{semantic: %{scope: scope}} = request) do
     module = resource(request)
 
     if Info.resource?(module) do
       case scope do
-        :accepted -> Enum.filter(Info.attributes(module), & &1.writable?)
-        :attributes -> Info.attributes(module)
-        :interface_actions -> Info.actions(module)
-        field when field in [:fields, :expression] -> Info.fields(module)
-        type -> Enum.filter(Info.actions(module), &(&1.type == type))
+        kind when kind in [:accepted, :writable] ->
+          Enum.filter(Info.attributes(module), & &1.writable?)
+
+        :attributes ->
+          Info.attributes(module)
+
+        :relationships ->
+          Info.relationships(module)
+
+        :calculations ->
+          Info.calculations(module)
+
+        :aggregates ->
+          Info.aggregates(module)
+
+        :sortable ->
+          Enum.filter(Info.fields(module), &Info.sortable?(module, &1.name))
+
+        :changeset_actions ->
+          Enum.filter(Info.actions(module), &(&1.type in [:create, :update, :destroy]))
+
+        kind when kind in [:actions, :interface_actions] ->
+          Info.actions(module)
+
+        :fields ->
+          Info.fields(module)
+
+        :expression ->
+          Enum.reject(Info.fields(module), &(Map.get(&1, :filterable?) == false))
+
+        type ->
+          Enum.filter(Info.actions(module), &(&1.type == type))
       end
     else
       []
@@ -128,7 +163,17 @@ defmodule ExpertAsh do
   end
 
   defp action?(scope),
-    do: scope in [:read, :create, :update, :destroy, :action, :interface_actions]
+    do:
+      scope in [
+        :read,
+        :create,
+        :update,
+        :destroy,
+        :action,
+        :interface_actions,
+        :actions,
+        :changeset_actions
+      ]
 
   defp detail(entity, scope) do
     cond do
@@ -146,8 +191,27 @@ defmodule ExpertAsh do
     end
   end
 
+  defp resource(%{call: %{args: [source | _]}, semantic: %{scope: :expression}} = request) do
+    module = source_module(source, request)
+
+    if Info.resource?(module) do
+      case Code.Fragment.cursor_context(line_prefix(request)) do
+        {:dot, parent, _} -> related(module, parent)
+        _ -> module
+      end
+    end
+  end
+
   defp resource(%{call: %{args: [source | _]}} = request), do: source_module(source, request)
   defp resource(_), do: nil
+
+  defp related(module, {:var, name}), do: Info.related(module, to_string(name))
+
+  defp related(module, {:dot, parent, name}) do
+    if owner = related(module, parent), do: Info.related(owner, to_string(name))
+  end
+
+  defp related(_, _), do: nil
 
   defp source_module({:__aliases__, _, [first | rest]}, request) when is_atom(first),
     do: existing_module([Map.get(request.aliases, [first], first) | rest])
@@ -155,6 +219,20 @@ defmodule ExpertAsh do
   defp source_module({:__MODULE__, _, _}, request), do: existing_module([request.module])
   defp source_module({:%, _, [module, _]}, request), do: source_module(module, request)
   defp source_module({:|>, _, [source, _]}, request), do: source_module(source, request)
+
+  defp source_module({{:., _, [owner, name]}, _, [source | _]}, request) do
+    case source_module(owner, request) do
+      Ash.Query when name in [:new, :for_read] ->
+        source_module(source, request)
+
+      Ash.Changeset when name in [:new, :for_create, :for_update, :for_destroy, :for_action] ->
+        source_module(source, request)
+
+      _ ->
+        nil
+    end
+  end
+
   defp source_module(_, _), do: nil
 
   defp existing_module(parts) do

@@ -21,19 +21,36 @@ defmodule ExpertAsh.Metadata do
           do: %{mfa: {module, name, arity}, argument: 0, scope: :interface}
 
     contexts =
-      for {module, name, arities, scope} <- [
-            {Ash.Query, :for_read, 2..4, :read},
-            {Ash.Changeset, :for_create, 2..4, :create},
-            {Ash.Changeset, :for_update, 2..4, :update},
-            {Ash.Changeset, :for_destroy, 2..4, :destroy},
-            {Ash.ActionInput, :for_action, 3..4, :action},
-            {Ash.Query, :select, 2..3, :attributes},
-            {Ash.Query, :deselect, [2], :attributes},
-            {Ash.Query, :ensure_selected, [2], :attributes},
-            {Ash.Query, :load, 2..3, :fields},
-            {Ash.Query, :filter, [2], :expression}
+      for {module, name, scope} <- [
+            {Ash.Query, :for_read, :read},
+            {Ash.Changeset, :for_create, :create},
+            {Ash.Changeset, :for_update, :update},
+            {Ash.Changeset, :for_destroy, :destroy},
+            {Ash.Changeset, :for_action, :changeset_actions},
+            {Ash.ActionInput, :for_action, :action},
+            {Ash.Query, :select, :attributes},
+            {Ash.Query, :deselect, :attributes},
+            {Ash.Query, :ensure_selected, :attributes},
+            {Ash.Query, :load, :fields},
+            {Ash.Query, :filter, :expression},
+            {Ash.Query, :sort, :sortable},
+            {Ash.Query, :distinct, :sortable},
+            {Ash.Query, :distinct_sort, :sortable},
+            {Ash.Changeset, :select, :attributes},
+            {Ash.Changeset, :load, :fields},
+            {Ash.Changeset, :get_attribute, :attributes},
+            {Ash.Changeset, :change_attribute, :writable},
+            {Ash.Changeset, :force_change_attribute, :attributes},
+            {Ash.Changeset, :manage_relationship, :relationships},
+            {Ash.Resource.Info, :action, :actions},
+            {Ash.Resource.Info, :field, :fields},
+            {Ash.Resource.Info, :relationship, :relationships},
+            {Ash.Resource.Info, :attribute, :attributes},
+            {Ash.Resource.Info, :calculation, :calculations},
+            {Ash.Resource.Info, :aggregate, :aggregates}
           ],
-          arity <- arities,
+          {^name, arity} when arity >= 2 <-
+            module.__info__(:functions) ++ module.__info__(:macros),
           do: %{mfa: {module, name, arity}, argument: 1, scope: scope}
 
     contexts = [

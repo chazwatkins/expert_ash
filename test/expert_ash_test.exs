@@ -145,6 +145,37 @@ defmodule ExpertAshTest do
     refute ":token" in labels
   end
 
+  test "filter paths resolve fields on the destination, including hover and definition" do
+    req = %{
+      request(:expression)
+      | source: "author.manager.full_name",
+        hint: "fu",
+        identifier: "full_name",
+        position: %{line: 1, character: 18}
+    }
+
+    assert [%{label: "full_name", range: %{start: %{character: 16}}}] = ExpertAsh.complete(req)
+    assert ExpertAsh.hover(req) =~ "Author's name."
+    assert_location(req, "attribute(:full_name")
+    assert ExpertAsh.complete(%{req | source: "author.unknown.ti", hint: "ti"}) == []
+  end
+
+  test "sorts, changesets and introspection limit suggestions to valid fields", %{doc: doc} do
+    for {target, source, expected, excluded} <- [
+          {{Ash.Query, :sort, 2}, quote(do: Ash.Query.new(Article)), ":title", ":token"},
+          {{Ash.Changeset, :manage_relationship, 4}, quote(do: Ash.Changeset.new(%Article{})),
+           ":author", ":title"},
+          {{Ash.Changeset, :for_action, 3}, quote(do: Article), ":submit", ":published"},
+          {{Ash.Resource.Info, :calculation, 2}, quote(do: Article), ":headline", ":title"}
+        ] do
+      context = Enum.find(doc.contexts, &(&1.mfa == target and &1.argument == 1))
+      req = %{request(context.scope) | call: %{args: [source]}}
+      labels = Enum.map(ExpertAsh.complete(req), & &1.label)
+      assert expected in labels
+      refute excluded in labels
+    end
+  end
+
   test "unknown resources and dynamic inputs leave normal completion alone" do
     for source <- [quote(do: Missing.Resource), quote(do: query), quote(do: String)] do
       req = %{request(:fields) | call: %{args: [source]}, identifier: "title"}
