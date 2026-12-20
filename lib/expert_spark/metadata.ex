@@ -11,9 +11,8 @@ defmodule ExpertSpark.Metadata do
 
   defp extension_sets(directory) do
     for beam <- Path.wildcard(Path.join(directory, "Elixir.*.beam")),
-        {:ok, {module, [attributes: attrs]}} <- [
-          :beam_lib.chunks(String.to_charlist(beam), [:attributes])
-        ],
+        {:ok, binary} <- [File.read(beam)],
+        {:ok, {module, [attributes: attrs]}} <- [:beam_lib.chunks(binary, [:attributes])],
         set = extensions(module, attrs),
         set != [],
         uniq: true,

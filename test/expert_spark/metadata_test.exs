@@ -12,9 +12,9 @@ defmodule ExpertSpark.MetadataTest do
       File.cp!(:code.which(module), Path.join(dir, "#{module}.beam"))
     end
 
-    doc = Metadata.project_document(dir, [], __MODULE__)
-    refute Map.has_key?(doc.scopes, Graft)
-    refute Map.has_key?(doc.scopes, Leaf)
+    plain = Metadata.project_document(dir, [], __MODULE__)
+    refute Map.has_key?(plain.scopes, Graft)
+    refute Map.has_key?(plain.scopes, Leaf)
 
     File.cp!(:code.which(Orchard), Path.join(dir, "#{Orchard}.beam"))
     doc = Metadata.project_document(dir, [], __MODULE__)
@@ -30,6 +30,9 @@ defmodule ExpertSpark.MetadataTest do
     assert [] = ExpertSpark.Patches.complete(patches, %{req | imports: []})
     assert [] = ExpertSpark.Patches.complete(patches, Map.put(req, :context, :string))
     assert [] = ExpertSpark.Patches.complete(patches, %{req | semantic: %{scope: Leaf}})
+
+    File.rm!(Path.join(dir, "#{Orchard}.beam"))
+    assert Metadata.project_document(dir, [], __MODULE__) == plain
   end
 
   test "recursive scopes link to the same constructors without expanding forever" do
