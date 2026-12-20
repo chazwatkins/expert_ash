@@ -7,6 +7,21 @@ defmodule ExpertSpark.MetadataTest do
   alias Leaves.Tree.Nodes.Leaf
 
   @tag :tmp_dir
+  test "discovery preserves first occurrence across batches and skips broken BEAMs", %{
+    tmp_dir: dir
+  } do
+    File.cp!(:code.which(TreeExtension), Path.join(dir, "Elixir.A.beam"))
+    File.write!(Path.join(dir, "Elixir.B.beam"), "incomplete")
+
+    for i <- 1..50 do
+      File.cp!(:code.which(ExpertSpark.Build), Path.join(dir, "Elixir.Consumer#{i}.beam"))
+    end
+
+    File.cp!(:code.which(Leaves), Path.join(dir, "Elixir.Z.beam"))
+    assert Metadata.discover(dir) == [TreeExtension, ExpertSpark.PipelineExtension, Leaves]
+  end
+
+  @tag :tmp_dir
   test "patches follow the consumer's extension set and the current imports", %{tmp_dir: dir} do
     for module <- [ExpertSpark.PlainTree, Leaves, Grafts] do
       File.cp!(:code.which(module), Path.join(dir, "#{module}.beam"))

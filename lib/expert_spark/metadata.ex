@@ -10,8 +10,34 @@ defmodule ExpertSpark.Metadata do
   end
 
   defp extension_sets(directory) do
-    for beam <- Path.wildcard(Path.join(directory, "Elixir.*.beam")),
-        {:ok, binary} <- [File.read(beam)],
+    beams = Path.wildcard(Path.join(directory, "Elixir.*.beam"))
+
+    # Keep file order for deterministic metadata, but amortize task startup across a batch.
+    case Enum.chunk_every(beams, 16) do
+      [] ->
+        []
+
+      [batch] ->
+        scan(batch)
+
+      batches ->
+        batches
+        |> Task.async_stream(&scan/1, max_concurrency: 4, timeout: :infinity)
+        |> Enum.flat_map(fn {:ok, sets} -> sets end)
+        |> Enum.uniq()
+    end
+  end
+
+  # OTP 27 added raw reads that avoid serializing workers through the file server.
+  if function_exported?(:file, :read_file, 2) do
+    defp read_beam(path), do: :file.read_file(path, [:raw])
+  else
+    defp read_beam(path), do: File.read(path)
+  end
+
+  defp scan(beams) do
+    for beam <- beams,
+        {:ok, binary} <- [read_beam(beam)],
         {:ok, {module, [attributes: attrs]}} <- [:beam_lib.chunks(binary, [:attributes])],
         set = extensions(module, attrs),
         set != [],
