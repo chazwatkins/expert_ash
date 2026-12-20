@@ -2,11 +2,11 @@
 
 ExpertAsh teaches the [Expert](https://github.com/expert-lsp/expert) Elixir language server about Ash's generated DSL macros, resource fields, actions and code interfaces. It reads Spark schemas from the installed Ash dependency at compile time and inspects compiled resources at editor request time.
 
-**Experimental:** requires Expert with [semantic metadata support](https://github.com/expert-lsp/expert/pull/931). The extension follows the same BEAM metadata protocol as [ExpertPhoenix](https://github.com/doorgan/expert_phoenix).
+**Experimental:** Expert v0.2.6 lacks [semantic metadata support](https://github.com/expert-lsp/expert/pull/931). Build [Expert revision `5e00462`](https://github.com/expert-lsp/expert/blob/5e00462601348cd3464776a66f5d851182c0eaf4/pages/development.md) and point your editor at its `start_expert --stdio` command.
 
 ## Installation
 
-In a project using Ash 3.42 or later in the 3.x series, add this entry to `deps/0` in `mix.exs`:
+Use Elixir 1.17 or later in the 1.x series, Ash 3.42+ (3.x) and Spark 2.7.6+ (2.x). Add this entry to `deps/0` in `mix.exs`:
 
 ```elixir
 {:expert_ash, github: "chazwatkins/expert_ash", only: [:dev, :test], runtime: false}
@@ -18,7 +18,16 @@ ExpertAsh discovers Spark extensions in the compiled Ash and Reactor packages, i
 compilers: Mix.compilers() ++ if(Mix.env() in [:dev, :test], do: [:expert_ash], else: [])
 ```
 
-If you already have a compiler list, append the conditional list to it. Run `mix deps.get`, then restart Expert. No changes to resources or domains are required.
+If you already have a compiler list, append the conditional list to it. No changes to resources or domains are required.
+
+This repository uses Git SHA-256. Mix can initialize a SHA-1 checkout and fail with `mismatched algorithms`. On a fresh checkout, clone this dependency first so Git detects the format without affecting other dependencies:
+
+```sh
+git clone https://github.com/chazwatkins/expert_ash.git deps/expert_ash
+mix deps.get
+```
+
+Restart Expert after installation. To check it, type `Ash.Query.select(Post, [:ti` with a compiled `Post` resource that has a `:title` attribute. Look for `:title`, then hover over it and jump to its declaration.
 
 Expert currently builds projects in `:test`, even when you develop in `:dev`. Its engine sets `EXPERT_PARENT_NODE`. Without that signal, the compiler skips the project scan and writes no metadata, so ordinary `mix compile` and `mix test` runs leave the application build untouched by ExpertAsh.
 

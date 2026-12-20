@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: '1.17.3'
+            otp: '27'
+            deps: minimum
+          - elixir: '1.18.4'
+            otp: '27'
+            deps: locked
+          - elixir: '1.19.7'
+            otp: '28'
+            deps: latest
+          - elixir: '1.20.0'
+            otp: '29'
+            deps: locked
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+      - if: matrix.deps == 'minimum'
+        run: |
+          sed -i 's/~> 3.42/== 3.42.0/;s/~> 2.7 and >= 2.7.6/== 2.7.6/' mix.exs
+          mix deps.get
+          grep -F '"ash": {:hex, :ash, "3.42.0"' mix.lock
+          grep -F '"spark": {:hex, :spark, "2.7.6"' mix.lock
+      - if: matrix.deps == 'locked'
+        run: mix deps.get --check-locked
+      - if: matrix.deps == 'latest'
+        run: mix deps.update --all
+      - if: matrix.elixir == '1.20.0'
+        run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test
