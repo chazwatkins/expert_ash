@@ -1,5 +1,6 @@
 /_build/
 /deps/
+/tmp/
 /.elixir_ls/
 /.expert/
 /erl_crash.dump
